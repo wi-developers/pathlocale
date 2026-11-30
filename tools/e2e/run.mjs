@@ -90,13 +90,21 @@ const selectors = [...new Set(selectorsOf(fs.readFileSync(path.join(HERE, '..', 
 const coverage = new Map(selectors.map((s) => [s, { max: 0, page: '' }]));
 const browser = await puppeteer.launch({ executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true, args: ['--ignore-certificate-errors', '--no-sandbox'] });
 
-async function persona(lang, creds) {
+async function persona(lang, creds, { blockRuntime = false } = {}) {
 	const ctx = await browser.createBrowserContext();
 	const page = await ctx.newPage();
 	await page.setViewport({ width: 1400, height: 1000 });
 	await page.setExtraHTTPHeaders({ 'Accept-Language': lang });
 	const errors = [];
+	const consoleErrors = [];
+	const blocked = [];
 	page.on('pageerror', (e) => { if (/pathlocale/.test(String(e?.stack ?? e))) errors.push(String(e?.message ?? e).slice(0, 200)); });
+	page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text().slice(0, 200)); });
+	if (blockRuntime) {
+		// fail-safe run (0.1.9): the runtime scripts of this app are not loaded, so only the stylesheet acts (in this browser only; nothing on the rig changes)
+		await page.setRequestInterception(true);
+		page.on('request', (req) => { if (/\/pathlocale-l10n-[a-z]+\.js/.test(req.url())) { blocked.push(req.url()); req.abort(); } else req.continue(); });
+	}
 	if (creds) {
 		await page.goto(`${BASE}/login`, { waitUntil: 'networkidle2', timeout: 60000 });
 		await page.type('input[name=user]', creds.user);
@@ -104,7 +112,7 @@ async function persona(lang, creds) {
 		await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle2', timeout: 60000 }), page.click('button[type=submit]')]);
 		if (/\/login/.test(page.url())) throw new Error('login failed for a rig account');
 	}
-	return { ctx, page, errors };
+	return { ctx, page, errors, consoleErrors, blocked };
 }
 
 /** Opens a page by address and adds what the rules matched there to the coverage table. Returns the HTTP status. */
@@ -131,20 +139,80 @@ async function openMenu(p) {
 	await new Promise((r) => setTimeout(r, 400));
 }
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
 const menuState = (p) => p.page.evaluate(() => {
 	const shown = (a) => getComputedStyle(a).display !== 'none';
 	const all = [...document.querySelectorAll('.app-menu__grid a.app-item')];
 	const files = all.find((a) => (a.getAttribute('href') ?? '').includes('/apps/files/'));
 	const more = all.find((a) => (a.getAttribute('href') ?? '').endsWith('/settings/apps'));
-	return { total: all.length, visible: all.filter(shown).length, files: files ? shown(files) : null, more: more ? shown(more) : null };
+	const ae = document.activeElement;
+	return {
+		total: all.length, visible: all.filter(shown).length, files: files ? shown(files) : null, more: more ? shown(more) : null,
+		focusInGrid: !!(ae && ae.classList?.contains('app-item') && ae.closest('.app-menu__grid')),
+	};
 });
 
+/** Where the keyboard focus is among the visible tiles of the open grid (-1: not on a visible tile). */
+const focusAt = (p) => p.page.evaluate(() => {
+	const visible = [...document.querySelectorAll('.app-menu__grid > .app-item')].filter((a) => getComputedStyle(a).display !== 'none');
+	const ae = document.activeElement;
+	return { index: visible.indexOf(ae), hiddenTile: !!(ae?.classList?.contains('app-item') && getComputedStyle(ae).display === 'none'), href: ae?.getAttribute?.('href') ?? ae?.tagName ?? null };
+});
+
+// 0.1.9 (C1 of D-NC-059): the runtime hands the menu its list without the Files entry, so the tile is not in the grid at all (the stylesheet rule is
+// only the fail-safe). Checked on the open grid: no Files tile, the first row level, the arrow keys move over visible tiles, the titles are those of the
+// page's own state list minus Files, and a later full list sent in the page (as core's App Store page does) is filtered again. In-page only, nothing saved.
 const checkMenu = async (p, who) => {
+	const errorsBefore = p.consoleErrors.length;
 	await openMenu(p);
 	const m = await menuState(p);
-	check(m.files === false, `${who}: Files tile present and hidden`, m.files === null ? 'the tile was not found: the markup may have changed' : 'the tile is visible');
+	check(m.files === null, `${who}: Files tile absent from the open grid`, m.files === false ? 'the tile is in the grid, hidden by the stylesheet only (the runtime did not hand over the list)' : 'the tile is in the grid and visible');
 	check(m.visible >= 3, `${who}: other tiles visible`, `${m.visible} of ${m.total}`);
 	if (m.more !== null) check(m.more === false, `${who}: "More apps" entry hidden`, 'the entry is visible');
+	const tops = await p.page.evaluate(() => [...document.querySelectorAll('.app-menu__grid > .app-item')].filter((a) => getComputedStyle(a).display !== 'none').slice(0, 4).map((a) => (a.querySelector('.app-icon') ?? a).getBoundingClientRect().top));
+	if (tops.length < 4) record('NOT-COVERED', `${who}: first row of the grid is level`, `only ${tops.length} visible tiles`);
+	else check(tops.every((t) => Math.abs(t - tops[0]) <= 0.5), `${who}: the 4 icons of the first row are level (within 0.5 px)`, JSON.stringify(tops));
+	const titles = await p.page.evaluate(() => {
+		const el = document.getElementById('initial-state-core-apps');
+		const state = el ? JSON.parse(atob(el.value)) : null;
+		const extra = (h) => h.endsWith('/settings/apps') || h === 'https://apps.nextcloud.com/';
+		return {
+			state: Array.isArray(state) ? state.filter((a) => !(typeof a?.href === 'string' && a.href.includes('/apps/files/'))).map((a) => a.name) : null,
+			grid: [...document.querySelectorAll('.app-menu__grid > .app-item')].filter((a) => !extra(a.getAttribute('href') ?? '')).map((a) => a.getAttribute('title')),
+		};
+	});
+	check(titles.state !== null && JSON.stringify(titles.grid) === JSON.stringify(titles.state), `${who}: grid titles are the state list titles without Files`, JSON.stringify(titles).slice(0, 300));
+	// keyboard: Home puts the focus on the first tile, ArrowRight must land on the second visible tile (core moves by index over its list)
+	await p.page.evaluate(() => { if (!document.activeElement?.closest?.('.app-menu__grid')) document.querySelector('.app-menu__grid > .app-item[tabindex="0"]')?.focus(); });
+	await p.page.keyboard.press('Home');
+	await sleep(200);
+	const k1 = await focusAt(p);
+	await p.page.keyboard.press('ArrowRight');
+	await sleep(200);
+	const k2 = await focusAt(p);
+	check(k1.index === 0 && k2.index === 1 && !k2.hiddenTile, `${who}: ArrowRight from the first tile focuses the second visible tile`, JSON.stringify({ first: k1, after: k2 }));
+	const again = await p.page.evaluate(async () => {
+		const el = document.getElementById('initial-state-core-apps');
+		if (!el || typeof window._nc_event_bus?.emit !== 'function') return null;
+		const full = JSON.parse(atob(el.value));
+		window._nc_event_bus.emit('nextcloud:app-menu.refresh', { apps: full });
+		await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+		const tiles = [...document.querySelectorAll('.app-menu__grid > .app-item')];
+		return { fullHasFiles: full.some((a) => typeof a?.href === 'string' && a.href.includes('/apps/files/')), files: tiles.some((a) => (a.getAttribute('href') ?? '').includes('/apps/files/')), tiles: tiles.length };
+	});
+	check(again !== null && again.fullHasFiles && !again.files, `${who}: a later full list sent in the page is filtered again (no Files tile after two frames)`, JSON.stringify(again));
+	const added = p.consoleErrors.slice(errorsBefore);
+	check(added.length === 0, `${who}: no console error during the menu checks`, added.join(' | ').slice(0, 300));
+};
+
+/** 0.1.9: on Files pages the menu opens with the focus on a tile of the grid (in 0.1.8 the active tile was the hidden Files tile). */
+const checkFilesPageFocus = async (p, who) => {
+	await openMenu(p);
+	await sleep(300);
+	const m = await menuState(p);
+	check(m.focusInGrid, `${who}: on a Files page the menu opens with the focus on a grid tile`, JSON.stringify(await focusAt(p)));
+	check(m.files === null, `${who}: on a Files page the Files tile is absent from the grid`, m.files === false ? 'hidden by the stylesheet only' : 'visible');
 };
 
 async function guest(lang, other, dir) {
@@ -169,13 +237,17 @@ async function admin() {
 	const p = await persona('ar', { user: env.RIG_ADMIN_USER, pass: env.RIG_ADMIN_PASS });
 	let status = await visit(p, '/index.php/apps/dashboard/', 'admin dashboard + menu', () => checkMenu(p, 'admin'));
 	check(status < 400, 'admin: dashboard loads', `HTTP ${status}`);
-	status = await visit(p, '/index.php/apps/files/', 'admin /apps/files');
+	status = await visit(p, '/index.php/apps/files/', 'admin /apps/files', () => checkFilesPageFocus(p, 'admin'));
 	check(status < 400 && p.page.url().includes('/apps/files'), 'admin: Files opens by address', `HTTP ${status}`);
 	const support = await p.page.evaluate(() => ({ has: CSS.supports('selector(:has(*))'), mask: CSS.supports('mask-image: none') || CSS.supports('-webkit-mask-image: none') }));
 	check(support.has && support.mask, 'browser supports the @supports conditions of the stylesheet', JSON.stringify(support));
 	for (const [url, label] of [['/index.php/apps/office/', 'Office'], ['/index.php/apps/calendar/', 'Calendar'], ['/index.php/settings/admin/talk', 'admin Talk'], ['/index.php/settings/user', 'personal settings'], ['/index.php/settings/user/theming', 'Appearance'], ['/index.php/settings/user/privacy', 'Privacy (personal)'], ['/index.php/settings/user/sharing', 'Sharing']]) {
 		status = await visit(p, url, `admin ${url}`);
 		check(status < 400, `admin: ${label} loads`, `HTTP ${status}`);
+		if (label === 'Calendar') {
+			const current = await p.page.evaluate(() => !!document.querySelector('.app-menu__current-app'));
+			check(current, 'admin: on Calendar the header shows the current-app label', 'no .app-menu__current-app');
+		}
 	}
 	status = await visit(p, '/index.php/apps/spreed/', 'admin Talk home');
 	const talk = await p.page.evaluate(() => [...document.querySelectorAll('.dashboard-section--background[style*="/dashboard/"]')].map((e) => { const b = getComputedStyle(e, '::before'); return (b.maskImage || b.webkitMaskImage || '').includes('data:image/svg'); }));
@@ -243,6 +315,19 @@ async function eventIcon(p) {
 	await p.page.emulateMediaFeatures([]);
 }
 
+/** 0.1.9 fail-safe run: the runtime scripts of this app are aborted in the browser, so only the stylesheet acts; the Files tile must then be in the grid and display: none (this visit also keeps the stylesheet rule in the coverage table). */
+async function failSafe() {
+	const p = await persona('ar', { user: env.RIG_ADMIN_USER, pass: env.RIG_ADMIN_PASS }, { blockRuntime: true });
+	let m = null;
+	const status = await visit(p, '/index.php/apps/dashboard/', 'fail-safe admin dashboard + menu (runtime blocked)', async () => { await openMenu(p); m = await menuState(p); });
+	const runtime = await p.page.evaluate(() => !!window._oc_l10n_registry_translations?.__pathlocale);
+	check(status < 400, 'fail-safe: dashboard loads with the runtime blocked', `HTTP ${status}`);
+	check(p.blocked.length > 0 && !runtime, 'fail-safe: the runtime scripts were not loaded', JSON.stringify({ blocked: p.blocked.length, runtime }));
+	check(m?.files === false, 'fail-safe: Files tile present and display: none (stylesheet rule alone)', m?.files === null ? 'the tile was not found: the markup may have changed' : 'the tile is visible');
+	check(p.errors.length === 0, 'fail-safe: no error from this app', p.errors.join(' | '));
+	await p.ctx.close();
+}
+
 // One account per language: Nextcloud stores the browser's language on an account's first login, so one account cannot serve both.
 async function ordinary(lang, user, pass) {
 	if (!user || !pass) { record('NOT-COVERED', `ordinary ${lang}: all checks`, 'the account for this language is not set in RIG_ENV'); return; }
@@ -260,6 +345,7 @@ try {
 	await guest('ar', 'en', 'rtl');
 	await guest('en', 'ar', 'ltr');
 	await admin();
+	await failSafe();
 	await ordinary('ar', env.RIG_USER, env.RIG_USER_PASS);
 	await ordinary('en', env.RIG_USER_EN, env.RIG_USER_EN_PASS);
 	for (const [sel, c] of coverage) {

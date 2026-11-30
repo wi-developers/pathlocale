@@ -565,7 +565,7 @@ test('Calendar settings dialog, 0.1.7: the "Keyboard shortcuts" heading of the s
 	}
 	const elsewhere = pageNode('Keyboard shortcuts');
 	const calRun = runPage('ar', '/index.php/apps/calendar/', 'div.other', [elsewhere]);
-	assert.ok(calRun.asked.includes(FILES_SCOPE), 'the page code asked for its real scope (and found none here)');
+	assert.ok(calRun.asked.includes(CALENDAR_SCOPE), 'the page code asked for its real scope (and found none here)');
 	assert.equal(elsewhere.nodeValue, 'Keyboard shortcuts', 'only inside the settings dialog');
 	const en = pageNode('Keyboard shortcuts');
 	runPage('en', '/index.php/apps/calendar/', CALENDAR_SCOPE, [en]);
@@ -700,6 +700,19 @@ test('C4, 0.1.7: when one start step throws (title swap on an English guest page
 	assert.doesNotThrow(() => observed(), 'a part that throws on a later change does not escape');
 });
 
+test('C3 of D-NC-059, 0.1.9: a part that throws is reported once per failure on console.debug, and only there', () => {
+	const logged = [];
+	const n = pageNode('Editor URL');
+	const body = { id: 'body-user', matches: () => false, querySelectorAll: (sel) => { if (sel.includes('app-navigation-entry__name')) throw new Error('menu part fails'); return sel === ADMIN_SCOPE ? [{ nodes: [n] }] : []; } };
+	const doc = { body, addEventListener() {}, createTextNode: (t) => ({ text: t }), createTreeWalker: (el) => { let i = 0; const list = el.nodes ?? []; return { nextNode: () => list[i++] ?? null }; } };
+	const noisy = () => { throw new Error('only debug may be used'); };
+	load('ar', (c) => { c.console = { debug: (...a) => logged.push(a), log: noisy, info: noisy, warn: noisy, error: noisy }; c.location = { pathname: '/index.php/settings/admin/drawio', search: '' }; }, doc);
+	assert.equal(logged.length, 1, 'one failing part, one line');
+	assert.equal(logged[0][0], 'pathlocale: a part failed');
+	assert.equal(logged[0][1]?.message, 'menu part fails', 'the error itself is passed on');
+	assert.equal(n.nodeValue, arData.phpFixes['Editor URL'], 'the other parts still ran');
+});
+
 test('text-node walkers (item 10 of D-NC-040): all three ask the browser for text nodes only (whatToShow 4)', () => {
 	const run = (lang, pathname, body) => {
 		const asked = [];
@@ -716,4 +729,179 @@ test('text-node walkers (item 10 of D-NC-040): all three ask the browser for tex
 	const login = { id: 'body-login', matches: () => false, querySelectorAll: () => [], appendChild() {} };
 	const guest = run('en', '/login', login);
 	assert.ok(guest.length > 0 && guest.every((w) => w === 4), 'guest page: ' + guest);
+});
+
+// ---- C1 of D-NC-059, 0.1.9: the app menu is handed the list without the Files entry (menuWithoutFiles), so no hidden tile is left in the grid
+const MENU_EVENT = 'nextcloud:app-menu.refresh';
+const MENU_APPS = [
+	{ id: 'dashboard', href: '/index.php/apps/dashboard/', name: 'Dashboard' },
+	{ id: 'files', href: '/index.php/apps/files/', name: 'Files' },
+	{ id: 'spreed', href: '/index.php/apps/spreed/', name: 'Talk' },
+	{ id: 'calendar', href: '/index.php/apps/calendar/', name: 'Calendar' },
+];
+const NO_FILES = ['dashboard', 'spreed', 'calendar'];
+const b64 = (v) => Buffer.from(JSON.stringify(v), 'utf8').toString('base64');
+// lists built inside the vm have another Array prototype: compare plain copies
+const ids = (list) => Array.from(list, (a) => a.id);
+const hasFiles = (list) => Array.from(list).some((a) => typeof a?.href === 'string' && a.href.includes('/apps/files/'));
+const settle = () => new Promise((r) => setImmediate(r));
+// a stand-in of Nextcloud's global event bus: records every emit and subscription and runs the handlers synchronously in subscription order;
+// it stops dispatching after 50 emits, so a loop ends and shows in the count instead of hanging the run
+const mkBus = () => ({
+	handlers: [], emits: [], subscribes: [],
+	subscribe(name, fn) { this.subscribes.push(name); this.handlers.push([name, fn]); },
+	emit(name, payload) { this.emits.push([name, payload]); if (this.emits.length > 50) return; for (const [n, fn] of [...this.handlers]) if (n === name) fn(payload); },
+});
+const runMenuPart = (o = {}) => {
+	const bus = 'bus' in o ? o.bus : mkBus();
+	const input = o.state === null ? null : { value: o.state ?? b64(MENU_APPS) };
+	const st = { nav: o.nav ?? true, observed: null };
+	const logged = [];
+	const noisy = () => { throw new Error('only debug may be used'); };
+	const doc = {
+		body: { id: 'body-user', matches: () => false, querySelectorAll: () => [] }, addEventListener() {}, createTreeWalker: () => ({ nextNode: () => null }), createTextNode: (t) => ({ text: t }),
+		querySelector: (sel) => (sel === 'nav.app-menu' && st.nav ? {} : null),
+		getElementById: (id) => (id === 'initial-state-core-apps' ? input : null),
+	};
+	load(o.lang ?? 'ar', (c) => {
+		c.atob = atob;
+		c.location = { pathname: '/index.php/apps/dashboard/', search: '' };
+		if (o.config !== null) c._oc_config = o.config ?? { version: '35.0.3.2' };
+		if (bus) c._nc_event_bus = bus;
+		c.console = { debug: (...a) => logged.push(a), log: noisy, info: noisy, warn: noisy, error: noisy };
+		c.MutationObserver = class { constructor(cb) { st.observed = cb; } observe() {} };
+		c.requestAnimationFrame = (fn) => fn();
+		o.setup?.(c, bus);
+	}, doc);
+	return { bus, input, logged, st };
+};
+
+test('C1, 0.1.9: the menu is handed the state list without Files, once, in the same order, and the state element is not changed', () => {
+	for (const lang of ['ar', 'en']) {
+		const r = runMenuPart({ lang });
+		assert.equal(r.bus.emits.length, 1, lang + ': one list handed over');
+		const [name, payload] = r.bus.emits[0];
+		assert.equal(name, MENU_EVENT, lang + ': the menu event of core');
+		assert.deepEqual(ids(payload.apps), NO_FILES, lang + ': without Files, same order');
+		assert.equal(payload.apps[0].name, 'Dashboard', lang + ': the entries are handed on as they are');
+		assert.equal(r.input.value, b64(MENU_APPS), lang + ': the state element is not changed');
+		assert.deepEqual([...r.bus.subscribes], [MENU_EVENT], lang + ': one subscription, to the same event');
+		assert.equal(r.logged.length, 0, lang + ': nothing failed');
+	}
+});
+
+test('C1, 0.1.9: nothing is handed over without a Files entry, nav.app-menu, the bus (or its emit or subscribe), the state element, readable state or a list, or on another Nextcloud major', () => {
+	const noEmit = mkBus(); delete noEmit.emit;
+	const noSubscribe = mkBus(); delete noSubscribe.subscribe;
+	const cases = [
+		['no Files entry in the state', { state: b64(MENU_APPS.filter((a) => a.id !== 'files')) }, 0, 1],
+		['no nav.app-menu (a public page, or the menu not mounted yet)', { nav: false }],
+		['no bus', { bus: null }],
+		['a bus without emit', { bus: noEmit }],
+		['a bus without subscribe', { bus: noSubscribe }],
+		['no state element', { state: null }],
+		['state that is not base64', { state: '%%%not base64%%%' }, 1],
+		['state that is not a list', { state: b64({ apps: MENU_APPS }) }],
+		['Nextcloud 34', { config: { version: '34.0.9.1' } }],
+		['Nextcloud 36', { config: { version: '36.0.0.0' } }],
+		['a version that only contains 35.', { config: { version: '1.35.0' } }],
+		['no version', { config: {} }],
+		['no _oc_config', { config: null }],
+	];
+	for (const [label, o, wantLogged = 0, wantSubscribes = 0] of cases) {
+		const r = runMenuPart(o);
+		assert.equal(r.bus?.emits.length ?? 0, 0, label + ': nothing emitted');
+		assert.equal(r.bus?.subscribes.length ?? 0, wantSubscribes, label + ': subscriptions');
+		assert.equal(r.logged.length, wantLogged, label + ': ' + JSON.stringify(r.logged.map((a) => String(a[1]?.message))));
+		if (wantLogged) assert.equal(r.logged[0][0], 'pathlocale: a part failed', label);
+	}
+});
+
+test('C1, 0.1.9: the page watcher runs the part again until the menu is mounted, and the list is still handed over only once', () => {
+	const r = runMenuPart({ nav: false });
+	assert.equal(r.bus.emits.length, 0, 'the menu is not mounted yet');
+	assert.equal(r.bus.subscribes.length, 0, 'no subscription before the menu is mounted');
+	r.st.observed();
+	assert.equal(r.bus.emits.length, 0, 'still not mounted');
+	r.st.nav = true;
+	r.st.observed();
+	assert.equal(r.bus.emits.length, 1, 'handed over once the menu is there');
+	assert.deepEqual(ids(r.bus.emits[0][1].apps), NO_FILES);
+	r.st.observed(); r.st.observed();
+	assert.equal(r.bus.emits.length, 1, 'only once per page');
+	assert.equal(r.bus.subscribes.length, 1, 'one subscription');
+});
+
+test('C1, 0.1.9: a later full list (the App Store page of core) is filtered again in a microtask, whether our handler runs before or after the menu\'s own', async () => {
+	const menu = () => { const got = []; return { got, fn: (e) => got.push(e.apps) }; };
+	// after: the menu subscribed first (as in Nextcloud: the part waits for nav.app-menu, so the menu is mounted and subscribed)
+	const m1 = menu();
+	const after = runMenuPart({ setup: (c, bus) => bus.subscribe(MENU_EVENT, m1.fn) });
+	assert.deepEqual(ids(m1.got.at(-1)), NO_FILES, 'the first list reaches the menu');
+	after.bus.emit(MENU_EVENT, { apps: MENU_APPS });
+	assert.equal(hasFiles(m1.got.at(-1)), true, 'the menu takes the full list first');
+	await settle();
+	assert.deepEqual(ids(m1.got.at(-1)), NO_FILES, 'then the list without Files (our handler after the menu)');
+	assert.equal(after.bus.emits.length, 3, 'our list at the start, the full list, our list again');
+	// before: our handler is subscribed ahead of the menu's; a synchronous re-emit would reach the menu before the full list
+	const m2 = menu();
+	const before = runMenuPart();
+	before.bus.subscribe(MENU_EVENT, m2.fn);
+	before.bus.emit(MENU_EVENT, { apps: MENU_APPS });
+	await settle();
+	assert.equal(m2.got.length, 2, 'the full list, then ours');
+	assert.deepEqual(ids(m2.got.at(-1)), NO_FILES, 'the last list the menu receives has no Files (our handler before the menu)');
+	assert.equal(before.bus.emits.length, 3);
+	assert.equal(after.logged.length + before.logged.length, 0, 'nothing failed');
+});
+
+test('C1, 0.1.9: a list without Files is not sent again (no loop), and a payload without a list is ignored', async () => {
+	const r = runMenuPart();
+	assert.equal(r.bus.emits.length, 1);
+	r.bus.emit(MENU_EVENT, { apps: MENU_APPS.filter((a) => a.id !== 'files') });
+	await settle();
+	assert.equal(r.bus.emits.length, 2, 'a list without Files is left alone');
+	for (const payload of [undefined, null, {}, { apps: 'files' }, { apps: { href: '/apps/files/' } }]) r.bus.emit(MENU_EVENT, payload);
+	await settle();
+	assert.equal(r.bus.emits.length, 7, 'no list, nothing sent');
+	r.bus.emit(MENU_EVENT, { apps: MENU_APPS });
+	await settle(); await settle();
+	assert.equal(r.bus.emits.length, 9, 'a full list: exactly one list sent back, and that one is not sent again');
+	assert.deepEqual(ids(r.bus.emits[8][1].apps), NO_FILES);
+	assert.equal(r.logged.length, 0, 'nothing failed');
+});
+
+test('C1, 0.1.9: a bus or handler that throws is contained and reported on console.debug only', async () => {
+	// the first emit throws: nothing escapes the page load
+	const failing = mkBus();
+	failing.emit = () => { throw new Error('bus fails'); };
+	let r;
+	assert.doesNotThrow(() => { r = runMenuPart({ bus: failing }); });
+	assert.equal(r.logged.length, 1, 'one line');
+	assert.equal(r.logged[0][0], 'pathlocale: a part failed');
+	assert.equal(r.logged[0][1]?.message, 'bus fails');
+	// our handler gets a payload that throws when read
+	const ok = runMenuPart();
+	const ours = ok.bus.handlers.find(([n]) => n === MENU_EVENT)[1];
+	assert.doesNotThrow(() => ours({ get apps() { throw new Error('payload fails'); } }));
+	assert.equal(ok.logged.length, 1);
+	assert.equal(ok.logged[0][0], 'pathlocale: a part failed');
+	assert.equal(ok.logged[0][1]?.message, 'payload fails');
+	// the list sent again in the microtask meets a bus whose emit throws
+	ok.bus.emit = () => { throw new Error('later emit fails'); };
+	assert.doesNotThrow(() => ours({ apps: MENU_APPS }));
+	await settle();
+	assert.equal(ok.logged.length, 2);
+	assert.equal(ok.logged[1][0], 'pathlocale: a part failed');
+	assert.equal(ok.logged[1][1]?.message, 'later emit fails');
+});
+
+test('C1, 0.1.9: the part is in both built files, at the start and in the page watcher', () => {
+	for (const lang of ['ar', 'en']) {
+		const src = fs.readFileSync(path.join(root, 'js', `pathlocale-l10n-${lang}.js`), 'utf8');
+		assert.ok(src.includes('const menuWithoutFiles = () => {'), lang + ': the part');
+		assert.ok(src.includes("const MENU_EVENT = 'nextcloud:app-menu.refresh';"), lang + ': the event');
+		assert.ok(src.includes('each([fix, swapGuest, menuWithoutFiles, guestSwitch, manifest], document.body);'), lang + ': at the start');
+		assert.ok(src.includes('each([fix, swapGuest, menuWithoutFiles], document.body);'), lang + ': in the page watcher');
+	}
 });

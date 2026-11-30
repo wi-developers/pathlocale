@@ -239,10 +239,45 @@
 			if (CORE_MANIFEST.test(l.getAttribute('href') ?? '')) l.setAttribute('href', (g.OC?.webroot ?? '') + '/index.php/apps/theming/manifest');
 		}
 	};
+	// 0.1.9, C1 of D-NC-059: the app menu without the Files entry. Since 0.1.8 the stylesheet only hides the Files tile (display: none), and core's
+	// menu still counts it: the 4th tile of the first row sits higher (core pads the first four children of the grid), the arrow keys move by
+	// index onto the hidden tile, and on Files pages the hidden tile is the active one, the only tile the keyboard can reach. So, once per page,
+	// the menu is handed the list of the page's own state (#initial-state-core-apps, the value core's loadState reads) without the entries whose
+	// address holds /apps/files/ (the same key as the stylesheet rule), through core's own event that the menu listens to. A later full list
+	// (core's App Store page sends one after an install) is filtered again, in a microtask so that it arrives after the menu's own handler has
+	// taken the full list; a list without Files is left alone, so our own list never comes back to us as work (no loop).
+	// The stylesheet rule stays as the fail-safe: when this part does not run (no bus, the state renamed, an error) the tile is hidden as in 0.1.8.
+	// Version guard: the event and the state were measured on Nextcloud 35 only; on another major only the stylesheet rule applies.
+	// Side effect, accepted: on Files pages the header does not show the current-app label (core shows it only for an app in its list).
+	const MENU_EVENT = 'nextcloud:app-menu.refresh';
+	const isFiles = (a) => typeof a?.href === 'string' && a.href.includes('/apps/files/');
+	const withoutFiles = (list) => list.filter((a) => !isFiles(a));
+	const menuFailed = (err) => { if (typeof console !== 'undefined' && console.debug) console.debug('pathlocale: a part failed', err); };
+	let menuDone = false;
+	const menuWithoutFiles = () => {
+		if (menuDone) return;
+		if (!String(g._oc_config?.version ?? '').startsWith('35.')) return;
+		if (!document.querySelector('nav.app-menu')) return;
+		const bus = g._nc_event_bus;
+		if (typeof bus?.emit !== 'function' || typeof bus?.subscribe !== 'function') return;
+		const el = document.getElementById('initial-state-core-apps');
+		if (!el) return;
+		menuDone = true;
+		const apps = JSON.parse(atob(el.value));
+		if (!Array.isArray(apps)) return;
+		if (apps.some(isFiles)) bus.emit(MENU_EVENT, { apps: withoutFiles(apps) });
+		bus.subscribe(MENU_EVENT, (e) => {
+			try {
+				if (!Array.isArray(e?.apps) || !e.apps.some(isFiles)) return;
+				const kept = withoutFiles(e.apps);
+				Promise.resolve().then(() => { try { bus.emit(MENU_EVENT, { apps: kept }); } catch (err) { menuFailed(err); } });
+			} catch (err) { menuFailed(err); }
+		});
+	};
 	const start = () => {
-		each([fix, swapGuest, guestSwitch, manifest], document.body);
+		each([fix, swapGuest, menuWithoutFiles, guestSwitch, manifest], document.body);
 		let queued = false;
-		new MutationObserver(() => { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; each([fix, swapGuest], document.body); }); })
+		new MutationObserver(() => { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; each([fix, swapGuest, menuWithoutFiles], document.body); }); })
 			.observe(document.body, { childList: true, subtree: true });
 	};
 	if (document.body) start(); else document.addEventListener('DOMContentLoaded', start, { once: true });

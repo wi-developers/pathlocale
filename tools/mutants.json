@@ -1972,8 +1972,8 @@
   "file": "src/runtime.js",
   "edits": [
    [
-    "each([fix, swapGuest, guestSwitch, manifest], document.body);",
-    "fix(document.body); swapGuest(); guestSwitch(); manifest();"
+    "each([fix, swapGuest, menuWithoutFiles, guestSwitch, manifest], document.body);",
+    "fix(document.body); swapGuest(); menuWithoutFiles(); guestSwitch(); manifest();"
    ]
   ],
   "tests": "C4, 0.1.7: when one start step",
@@ -2275,8 +2275,8 @@
   "file": "src/runtime.js",
   "edits": [
    [
-    "queued = false; each([fix, swapGuest], document.body);",
-    "queued = false; fix(); swapGuest();"
+    "queued = false; each([fix, swapGuest, menuWithoutFiles], document.body);",
+    "queued = false; fix(document.body); swapGuest(); menuWithoutFiles();"
    ]
   ],
   "tests": "C4, 0.1.7: when one start step throws",
@@ -2449,5 +2449,109 @@
    ]
   ],
   "tests": "testTalkCallTimerReadsLeftToRight"
+ },
+ {
+  "id": "H08",
+  "rule": "C1 menu: the Files predicate names the Files address",
+  "file": "src/runtime.js",
+  "edits": [
+   [
+    "a.href.includes('/apps/files/')",
+    "a.href.includes('/apps/filez/')"
+   ]
+  ],
+  "tests": "C1, 0.1.9: the menu is handed the state list",
+  "runner": "js"
+ },
+ {
+  "id": "H09",
+  "rule": "C1 menu: the list is handed over with the menu event of core",
+  "file": "src/runtime.js",
+  "edits": [
+   [
+    "const MENU_EVENT = 'nextcloud:app-menu.refresh';",
+    "const MENU_EVENT = 'nextcloud:app-menu.refreshed';"
+   ]
+  ],
+  "tests": "C1, 0.1.9: the menu is handed the state list",
+  "runner": "js"
+ },
+ {
+  "id": "H10",
+  "rule": "C1 menu: the list is handed over once per page",
+  "file": "src/runtime.js",
+  "edits": [
+   [
+    "menuDone = true;",
+    ""
+   ]
+  ],
+  "tests": "C1, 0.1.9: the page watcher runs the part again",
+  "runner": "js"
+ },
+ {
+  "id": "H11",
+  "rule": "C1 menu: a list without Files is not sent again (no loop)",
+  "file": "src/runtime.js",
+  "edits": [
+   [
+    "if (!Array.isArray(e?.apps) || !e.apps.some(isFiles)) return;",
+    "if (!Array.isArray(e?.apps)) return;"
+   ]
+  ],
+  "tests": "C1, 0.1.9: a list without Files is not sent again",
+  "runner": "js"
+ },
+ {
+  "id": "H12",
+  "rule": "C1 menu: a later full list is filtered again in a microtask, after the menu's own handler",
+  "file": "src/runtime.js",
+  "edits": [
+   [
+    "Promise.resolve().then(() => { try { bus.emit(MENU_EVENT, { apps: kept }); } catch (err) { menuFailed(err); } });",
+    "try { bus.emit(MENU_EVENT, { apps: kept }); } catch (err) { menuFailed(err); }"
+   ]
+  ],
+  "tests": "C1, 0.1.9: a later full list",
+  "runner": "js"
+ },
+ {
+  "id": "H13",
+  "rule": "C1 menu: nothing is handed over before the menu is mounted, or on a page without it",
+  "file": "src/runtime.js",
+  "edits": [
+   [
+    "if (!document.querySelector('nav.app-menu')) return;",
+    ""
+   ]
+  ],
+  "tests": "C1, 0.1.9: nothing is handed over",
+  "runner": "js"
+ },
+ {
+  "id": "H14",
+  "rule": "C1 menu: only on Nextcloud 35 (version guard)",
+  "file": "src/runtime.js",
+  "edits": [
+   [
+    "if (!String(g._oc_config?.version ?? '').startsWith('35.')) return;",
+    ""
+   ]
+  ],
+  "tests": "C1, 0.1.9: nothing is handed over",
+  "runner": "js"
+ },
+ {
+  "id": "H15",
+  "rule": "C1 menu: the list handed over is the one without Files",
+  "file": "src/runtime.js",
+  "edits": [
+   [
+    "bus.emit(MENU_EVENT, { apps: withoutFiles(apps) });",
+    "bus.emit(MENU_EVENT, { apps });"
+   ]
+  ],
+  "tests": "C1, 0.1.9: the menu is handed the state list",
+  "runner": "js"
  }
 ]
