@@ -390,6 +390,23 @@ class DictionaryTest extends TestCase {
 		$this->assertSame(1, substr_count($css, '#federation_settings'), 'nothing else names the second section');
 	}
 
+	/** Owner report 2026-11-30 (0.1.9): the white Calendar "Event" action icon gets core's invert-if-bright filter; colour only, in the action icon only. */
+	public function testCalendarEventActionIconFollowsTheTheme(): void {
+		$css = str_replace("\r\n", "\n", (string)file_get_contents(self::DIR . '/css/pathlocale.css'));
+		$rule = "html:root .app-action-icon > .app-action-icon__img[style*=\"/calendar/img/calendar.svg\"] {\n\tfilter: var(--background-invert-if-bright);\n}\n";
+		$this->assertSame(1, substr_count($css, $rule), 'one rule: the action icon of the Calendar file, inverted only when the background is bright');
+		$this->assertSame(1, substr_count($css, '/calendar/img/calendar.svg'), 'the file key is used once, so never without the action-icon qualifier');
+		$this->assertSame(2, substr_count($css, 'app-action-icon'), 'no other rule touches the action icons (the one rule names the class twice)');
+		$this->assertSame(1, substr_count($css, '--background-invert-if-bright'), 'the theme variable is used once');
+	}
+
+	/** Owner report 2026-11-17 (decision: next release, 0.1.9): the Talk call timer reads left to right in an Arabic page. */
+	public function testTalkCallTimerReadsLeftToRight(): void {
+		$css = str_replace("\r\n", "\n", (string)file_get_contents(self::DIR . '/css/pathlocale.css'));
+		$this->assertSame(1, substr_count($css, "html:root .call-time__text {\n\tdirection: ltr;\n\tunicode-bidi: isolate;\n}\n"), 'one rule: left to right and isolated');
+		$this->assertSame(1, substr_count($css, 'call-time__text'), 'nothing else names the timer');
+	}
+
 	public function testIconLicenceShipsWithTheIcons(): void {
 		$file = self::DIR . '/css/ICONS-LICENSE.txt';
 		$this->assertFileExists($file);

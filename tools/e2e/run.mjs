@@ -30,6 +30,7 @@ const EXPECTED_UNMATCHED = {
 	'html:root .dashboard-section--background[style*="/dashboard/reminders"].dashboard-section--veiled': VEILED,
 	'html:root .app-menu__grid a.app-item[href="https://apps.nextcloud.com/"]': 'shown only to non-admins when the store link is enabled',
 	'html:root #vue-personal-federated p.social-button': 'needs federated sharing settings with social buttons',
+	'html:root .call-time__text': 'shown only during a call (the order is checked on an injected element)',
 };
 
 /** Selector rules of a stylesheet: comments removed, @supports and @media opened, other at-rules skipped. */
@@ -186,8 +187,60 @@ async function admin() {
 	check(status < 400, 'admin: Teams loads', `HTTP ${status}`);
 	if (teams === null) record('NOT-COVERED', 'admin: Teams banner icon', 'no banner picture on this page state');
 	else check(teams === 'hidden', 'admin: Teams picture replaced by the icon', teams);
+	await timerOrder(p);
+	await eventIcon(p);
 	check(p.errors.length === 0, 'admin: no error from this app', p.errors.join(' | '));
 	await p.ctx.close();
+}
+
+/** 0.1.9: the Talk call timer reads left to right in an Arabic page. A call cannot run on the rig, so a timer element is injected (in the page only) into Talk home. */
+async function timerOrder(p) {
+	const r = await p.page.evaluate(() => {
+		const s = document.createElement('span');
+		s.className = 'call-time__text';
+		s.textContent = '1 : 00 : 14';
+		const host = document.createElement('div');
+		host.dir = 'rtl';
+		host.append('مدة ', s, ' دقيقة');
+		document.body.append(host);
+		const at = (i) => { const g = document.createRange(); g.setStart(s.firstChild, i); g.setEnd(s.firstChild, i + 1); return g.getBoundingClientRect().left; };
+		const out = { pageDir: getComputedStyle(document.body).direction, dir: getComputedStyle(s).direction, bidi: getComputedStyle(s).unicodeBidi, first: at(0), last: at(s.textContent.length - 1) };
+		host.remove();
+		return out;
+	});
+	check(r.dir === 'ltr' && r.bidi === 'isolate', 'admin: call timer is left to right and isolated (injected element)', JSON.stringify(r));
+	check(r.first < r.last, 'admin: call timer shows hours first, from the left (injected element)', JSON.stringify(r));
+}
+
+/** 0.1.9: the Calendar "Event" action icon (white file) is inverted on a bright background only; other action icons are untouched. Theme swaps are in the page only, nothing is saved. */
+async function eventIcon(p) {
+	const read = async (scheme, swap) => {
+		await p.page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: scheme }]);
+		await visit(p, '/index.php/apps/dashboard/', `admin dashboard + menu (${scheme}${swap ? ', explicit ' + swap : ''})`, async () => {
+			if (swap) {
+				await p.page.evaluate((t) => {
+					const b = document.body;
+					for (const a of [...b.attributes]) if (a.name.startsWith('data-theme-')) b.removeAttribute(a.name);
+					b.setAttribute(`data-theme-${t}`, '');
+					b.dataset.themes = t;
+				}, swap);
+			}
+			await openMenu(p);
+		});
+		return p.page.evaluate(() => {
+			const imgs = [...document.querySelectorAll('.app-menu-actions .app-action-icon__img')];
+			const ev = imgs.find((i) => (i.getAttribute('style') ?? '').includes('/calendar/img/calendar.svg'));
+			return { event: ev ? getComputedStyle(ev).filter : null, others: imgs.filter((i) => i !== ev).map((i) => getComputedStyle(i).filter) };
+		});
+	};
+	for (const [scheme, swap, want] of [['light', null, 'invert(1)'], ['dark', null, 'none'], ['light', 'dark', 'none'], ['dark', 'light', 'invert(1)']]) {
+		const r = await read(scheme, swap);
+		const name = `admin: Event action icon, OS ${scheme}${swap ? ', theme ' + swap : ''}`;
+		if (r.event === null) { record('NOT-COVERED', name, 'no Calendar action in the menu (Calendar older than 6.7?)'); continue; }
+		check(r.event === want, `${name}: filter ${want}`, r.event);
+		check(r.others.every((f) => f === 'none'), `${name}: other action icons unchanged`, JSON.stringify(r.others));
+	}
+	await p.page.emulateMediaFeatures([]);
 }
 
 // One account per language: Nextcloud stores the browser's language on an account's first login, so one account cannot serve both.

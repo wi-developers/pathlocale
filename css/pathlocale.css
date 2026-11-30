@@ -156,3 +156,18 @@ html:root #federation_settings h2 small {
 html:root .app-menu__grid a.app-item[href*="/apps/files/"] {
 	display: none !important;
 }
+
+/* owner report 2026-11-30 (screenshot of the app menu): Calendar 6.7 adds an action "Event" (حدث) to the row under the app grid. Core paints an action icon as the app's own
+   picture, and Calendar's calendar.svg is white, so the tile looks empty on a light theme. Owner decision: change only the colour. The rule uses core's own theme variable for
+   monochrome icons: inverted (black) on a light theme, unchanged (white) on a dark one. It names the icon file and the action-icon class only, so the grid tiles and other
+   actions keep their look; a renamed file or class, or a missing variable, leaves the white icon as before. */
+html:root .app-action-icon > .app-action-icon__img[style*="/calendar/img/calendar.svg"] {
+	filter: var(--background-invert-if-bright);
+}
+
+/* owner report 2026-11-17 (decision: next release): the Talk call timer joins hours, minutes and seconds with " : ", so a right-to-left page shows 1:00:14 as 14 : 00 : 1.
+   The timer text is laid out left to right and isolated from the sentence around it. If Talk renames the class the timer reads as before. */
+html:root .call-time__text {
+	direction: ltr;
+	unicode-bidi: isolate;
+}

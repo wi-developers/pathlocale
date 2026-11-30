@@ -2365,5 +2365,89 @@
    ]
   ],
   "tests": "testTeamsIllustrationBecomesIconAndFailsSafe"
+ },
+ {
+  "id": "H01",
+  "rule": "css: the Event icon gets the theme filter",
+  "file": "css/pathlocale.css",
+  "edits": [
+   [
+    "\tfilter: var(--background-invert-if-bright);\n",
+    ""
+   ]
+  ],
+  "tests": "testCalendarEventActionIconFollowsTheTheme"
+ },
+ {
+  "id": "H02",
+  "rule": "css: the Event rule is keyed on the Calendar icon file",
+  "file": "css/pathlocale.css",
+  "edits": [
+   [
+    ".app-action-icon__img[style*=\"/calendar/img/calendar.svg\"] {",
+    ".app-action-icon__img {"
+   ]
+  ],
+  "tests": "testCalendarEventActionIconFollowsTheTheme"
+ },
+ {
+  "id": "H03",
+  "rule": "css: the file key is used only inside the action icon",
+  "file": "css/pathlocale.css",
+  "edits": [
+   [
+    "html:root .app-action-icon > .app-action-icon__img[style*=",
+    "html:root [style*="
+   ]
+  ],
+  "tests": "testCalendarEventActionIconFollowsTheTheme"
+ },
+ {
+  "id": "H04",
+  "rule": "css: the Event icon is inverted only on a bright background",
+  "file": "css/pathlocale.css",
+  "edits": [
+   [
+    "filter: var(--background-invert-if-bright);",
+    "filter: invert(1);"
+   ]
+  ],
+  "tests": "testCalendarEventActionIconFollowsTheTheme"
+ },
+ {
+  "id": "H05",
+  "rule": "css: the Event rule names the action icon, not the grid icon",
+  "file": "css/pathlocale.css",
+  "edits": [
+   [
+    "html:root .app-action-icon > .app-action-icon__img[style*=",
+    "html:root .app-icon > .app-icon__img[style*="
+   ]
+  ],
+  "tests": "testCalendarEventActionIconFollowsTheTheme"
+ },
+ {
+  "id": "H06",
+  "rule": "css: the call timer is laid out left to right",
+  "file": "css/pathlocale.css",
+  "edits": [
+   [
+    "\tdirection: ltr;\n\tunicode-bidi: isolate;\n",
+    "\tunicode-bidi: isolate;\n"
+   ]
+  ],
+  "tests": "testTalkCallTimerReadsLeftToRight"
+ },
+ {
+  "id": "H07",
+  "rule": "css: the call timer is isolated from the text around it",
+  "file": "css/pathlocale.css",
+  "edits": [
+   [
+    "\tdirection: ltr;\n\tunicode-bidi: isolate;\n",
+    "\tdirection: ltr;\n"
+   ]
+  ],
+  "tests": "testTalkCallTimerReadsLeftToRight"
  }
 ]
