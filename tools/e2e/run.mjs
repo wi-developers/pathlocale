@@ -284,7 +284,8 @@ async function timerOrder(p) {
 	check(r.first < r.last, 'admin: call timer shows hours first, from the left (injected element)', JSON.stringify(r));
 }
 
-/** 0.1.9: the Calendar "Event" action icon (white file) is inverted on a bright background only; other action icons are untouched. Theme swaps are in the page only, nothing is saved. */
+/** 0.1.10: the Calendar "Event" action icon (white file) is drawn like a grid icon: masked by its file, in the same colour and gradient as the grid icons of the same page, no filter;
+ * other action icons are untouched (no filter, no mask). Theme swaps are in the page only, nothing is saved. */
 async function eventIcon(p) {
 	const read = async (scheme, swap) => {
 		await p.page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: scheme }]);
@@ -302,16 +303,23 @@ async function eventIcon(p) {
 		return p.page.evaluate(() => {
 			const imgs = [...document.querySelectorAll('.app-menu-actions .app-action-icon__img')];
 			const ev = imgs.find((i) => (i.getAttribute('style') ?? '').includes('/calendar/img/calendar.svg'));
-			return { event: ev ? getComputedStyle(ev).filter : null, others: imgs.filter((i) => i !== ev).map((i) => getComputedStyle(i).filter) };
+			const grid = document.querySelector('.app-menu__grid .app-icon__img');
+			const look = (el) => { const s = getComputedStyle(el); return { filter: s.filter, mask: s.maskImage || s.webkitMaskImage || 'none', color: s.backgroundColor, image: s.backgroundImage }; };
+			return { event: ev ? look(ev) : null, grid: grid ? look(grid) : null, others: imgs.filter((i) => i !== ev).map(look) };
 		});
 	};
-	for (const [scheme, swap, want] of [['light', null, 'invert(1)'], ['dark', null, 'none'], ['light', 'dark', 'none'], ['dark', 'light', 'invert(1)']]) {
+	const colours = new Set();
+	for (const [scheme, swap] of [['light', null], ['dark', null], ['light', 'dark'], ['dark', 'light']]) {
 		const r = await read(scheme, swap);
 		const name = `admin: Event action icon, OS ${scheme}${swap ? ', theme ' + swap : ''}`;
 		if (r.event === null) { record('NOT-COVERED', name, 'no Calendar action in the menu (Calendar older than 6.7?)'); continue; }
-		check(r.event === want, `${name}: filter ${want}`, r.event);
-		check(r.others.every((f) => f === 'none'), `${name}: other action icons unchanged`, JSON.stringify(r.others));
+		const e = r.event;
+		check(e.filter === 'none' && e.mask.includes('/calendar/img/calendar.svg'), `${name}: masked by its file, no filter`, JSON.stringify(e));
+		check(r.grid !== null && e.color === r.grid.color && e.image === r.grid.image, `${name}: same colour and gradient as the grid icons`, JSON.stringify({ event: e, grid: r.grid }));
+		check(r.others.every((o) => o.filter === 'none' && o.mask === 'none'), `${name}: other action icons unchanged`, JSON.stringify(r.others));
+		colours.add(e.color);
 	}
+	if (colours.size) check(colours.size === 2, 'admin: Event action icon colour differs between light and dark (the theme decides it)', JSON.stringify([...colours]));
 	await p.page.emulateMediaFeatures([]);
 }
 

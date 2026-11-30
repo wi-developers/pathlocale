@@ -158,11 +158,28 @@ html:root .app-menu__grid a.app-item[href*="/apps/files/"] {
 }
 
 /* owner report 2026-11-30 (screenshot of the app menu): Calendar 6.7 adds an action "Event" (حدث) to the row under the app grid. Core paints an action icon as the app's own
-   picture, and Calendar's calendar.svg is white, so the tile looks empty on a light theme. Owner decision: change only the colour. The rule uses core's own theme variable for
-   monochrome icons: inverted (black) on a light theme, unchanged (white) on a dark one. It names the icon file and the action-icon class only, so the grid tiles and other
-   actions keep their look; a renamed file or class, or a missing variable, leaves the white icon as before. */
+   picture, and Calendar's calendar.svg is white, so the tile looks empty on a light theme. Owner decisions: change only the colour (0.1.9), and use the same blue as the grid
+   icons, without their circle (0.1.10). The icon is drawn the way core draws a grid icon (AppIcon.vue: the theme's primary colour with its gradient, masked by the icon file).
+   Colour and gradient are separate declarations, so a browser without color-mix() still shows the plain primary colour. A browser without masks keeps the 0.1.9 rule: core's
+   theme variable for monochrome icons, black on a light theme, white on a dark one. The rules name the icon file and the action-icon class only, so the grid tiles and the other
+   actions keep their look; a renamed file or class leaves the white icon as before. */
 html:root .app-action-icon > .app-action-icon__img[style*="/calendar/img/calendar.svg"] {
 	filter: var(--background-invert-if-bright);
+}
+@supports (mask-image: none) or (-webkit-mask-image: none) {
+	html:root .app-action-icon > .app-action-icon__img[style*="/calendar/img/calendar.svg"] {
+		filter: none;
+		background-color: var(--color-primary-element);
+		background-image: linear-gradient(to bottom, color-mix(in srgb, var(--color-primary-element), 28% var(--color-primary-element-light)) 0%, var(--color-primary-element) 100%);
+		-webkit-mask: var(--app-action-icon-url) center / contain no-repeat;
+		mask: var(--app-action-icon-url) center / contain no-repeat;
+	}
+	@media (forced-colors: active) {
+		html:root .app-action-icon > .app-action-icon__img[style*="/calendar/img/calendar.svg"] {
+			background-color: CanvasText;
+			background-image: none;
+		}
+	}
 }
 
 /* owner report 2026-11-17 (decision: next release): the Talk call timer joins hours, minutes and seconds with " : ", so a right-to-left page shows 1:00:14 as 14 : 00 : 1.

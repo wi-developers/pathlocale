@@ -390,14 +390,27 @@ class DictionaryTest extends TestCase {
 		$this->assertSame(1, substr_count($css, '#federation_settings'), 'nothing else names the second section');
 	}
 
-	/** Owner report 2026-11-30 (0.1.9): the white Calendar "Event" action icon gets core's invert-if-bright filter; colour only, in the action icon only. */
+	/** Owner report 2026-11-30: the white Calendar "Event" action icon is drawn in the grid icons' blue (0.1.10), with the 0.1.9 black/white filter as the fallback without masks; colour only, in the action icon only. */
 	public function testCalendarEventActionIconFollowsTheTheme(): void {
 		$css = str_replace("\r\n", "\n", (string)file_get_contents(self::DIR . '/css/pathlocale.css'));
-		$rule = "html:root .app-action-icon > .app-action-icon__img[style*=\"/calendar/img/calendar.svg\"] {\n\tfilter: var(--background-invert-if-bright);\n}\n";
-		$this->assertSame(1, substr_count($css, $rule), 'one rule: the action icon of the Calendar file, inverted only when the background is bright');
-		$this->assertSame(1, substr_count($css, '/calendar/img/calendar.svg'), 'the file key is used once, so never without the action-icon qualifier');
-		$this->assertSame(2, substr_count($css, 'app-action-icon'), 'no other rule touches the action icons (the one rule names the class twice)');
+		$sel = 'html:root .app-action-icon > .app-action-icon__img[style*="/calendar/img/calendar.svg"] {';
+		$this->assertSame(3, substr_count($css, '/calendar/img/calendar.svg'), 'the file key: fallback, blue rule, forced colours');
+		$this->assertSame(3, substr_count($css, $sel), 'every use of the file key is inside the action-icon qualifier');
+		$this->assertSame(6, substr_count($css, '.app-action-icon'), 'no other rule touches the action icons (each of the three rules names the class twice; the mask reads core\'s --app-action-icon-url)');
+		// fallback without masks (0.1.9): black on a bright background, white on a dark one
+		$this->assertSame(1, substr_count($css, $sel . "\n\tfilter: var(--background-invert-if-bright);\n}\n"), 'the fallback rule, outside the feature check');
 		$this->assertSame(1, substr_count($css, '--background-invert-if-bright'), 'the theme variable is used once');
+		// 0.1.10: the blue of the grid icons, only where masks work
+		$guard = "@supports (mask-image: none) or (-webkit-mask-image: none) {\n";
+		$this->assertSame(1, substr_count($css, $guard), 'one feature check for the blue icon');
+		$block = substr($css, (int)strpos($css, $guard));
+		$blue = "\t" . $sel . "\n\t\tfilter: none;\n\t\tbackground-color: var(--color-primary-element);\n"
+			. "\t\tbackground-image: linear-gradient(to bottom, color-mix(in srgb, var(--color-primary-element), 28% var(--color-primary-element-light)) 0%, var(--color-primary-element) 100%);\n"
+			. "\t\t-webkit-mask: var(--app-action-icon-url) center / contain no-repeat;\n\t\tmask: var(--app-action-icon-url) center / contain no-repeat;\n\t}\n";
+		$this->assertSame(1, substr_count($block, $blue), 'colour and gradient as separate declarations, the icon file as the mask, the fallback filter cancelled');
+		$forced = "\t@media (forced-colors: active) {\n\t\t" . $sel . "\n\t\t\tbackground-color: CanvasText;\n\t\t\tbackground-image: none;\n\t\t}\n\t}\n}\n";
+		$this->assertSame(1, substr_count($block, $forced), 'forced colours: the system text colour, as core does for grid icons');
+		$this->assertSame(0, substr_count(substr($css, 0, (int)strpos($css, $guard)), 'mask: var(--app-action-icon-url)'), 'no mask outside the feature check');
 	}
 
 	/** Owner report 2026-11-17 (decision: next release, 0.1.9): the Talk call timer reads left to right in an Arabic page. */

@@ -2380,24 +2380,24 @@
  },
  {
   "id": "H02",
-  "rule": "css: the Event rule is keyed on the Calendar icon file",
+  "rule": "css: the blue Event rule is keyed on the Calendar icon file",
   "file": "css/pathlocale.css",
   "edits": [
    [
-    ".app-action-icon__img[style*=\"/calendar/img/calendar.svg\"] {",
-    ".app-action-icon__img {"
+    "\thtml:root .app-action-icon > .app-action-icon__img[style*=\"/calendar/img/calendar.svg\"] {\n\t\tfilter: none;",
+    "\thtml:root .app-action-icon > .app-action-icon__img {\n\t\tfilter: none;"
    ]
   ],
   "tests": "testCalendarEventActionIconFollowsTheTheme"
  },
  {
   "id": "H03",
-  "rule": "css: the file key is used only inside the action icon",
+  "rule": "css: the file key is used only inside the action icon (fallback rule)",
   "file": "css/pathlocale.css",
   "edits": [
    [
-    "html:root .app-action-icon > .app-action-icon__img[style*=",
-    "html:root [style*="
+    "html:root .app-action-icon > .app-action-icon__img[style*=\"/calendar/img/calendar.svg\"] {\n\tfilter: var(",
+    "html:root [style*=\"/calendar/img/calendar.svg\"] {\n\tfilter: var("
    ]
   ],
   "tests": "testCalendarEventActionIconFollowsTheTheme"
@@ -2416,12 +2416,12 @@
  },
  {
   "id": "H05",
-  "rule": "css: the Event rule names the action icon, not the grid icon",
+  "rule": "css: the blue Event rule names the action icon, not the grid icon",
   "file": "css/pathlocale.css",
   "edits": [
    [
-    "html:root .app-action-icon > .app-action-icon__img[style*=",
-    "html:root .app-icon > .app-icon__img[style*="
+    "\thtml:root .app-action-icon > .app-action-icon__img[style*=\"/calendar/img/calendar.svg\"] {\n\t\tfilter: none;",
+    "\thtml:root .app-icon > .app-icon__img[style*=\"/calendar/img/calendar.svg\"] {\n\t\tfilter: none;"
    ]
   ],
   "tests": "testCalendarEventActionIconFollowsTheTheme"
@@ -2553,5 +2553,101 @@
   ],
   "tests": "C1, 0.1.9: the menu is handed the state list",
   "runner": "js"
+ },
+ {
+  "id": "H16",
+  "rule": "css: the blue rule cancels the fallback filter",
+  "file": "css/pathlocale.css",
+  "edits": [
+   [
+    "\t\tfilter: none;\n\t\tbackground-color: var(--color-primary-element);\n",
+    "\t\tbackground-color: var(--color-primary-element);\n"
+   ]
+  ],
+  "tests": "testCalendarEventActionIconFollowsTheTheme"
+ },
+ {
+  "id": "H17",
+  "rule": "css: the icon colour is the primary colour of the theme",
+  "file": "css/pathlocale.css",
+  "edits": [
+   [
+    "\t\tbackground-color: var(--color-primary-element);\n",
+    "\t\tbackground-color: var(--color-primary-element-light);\n"
+   ]
+  ],
+  "tests": "testCalendarEventActionIconFollowsTheTheme"
+ },
+ {
+  "id": "H18",
+  "rule": "css: colour and gradient are separate declarations (fails open without color-mix)",
+  "file": "css/pathlocale.css",
+  "edits": [
+   [
+    "\t\tbackground-color: var(--color-primary-element);\n\t\tbackground-image: linear-gradient(",
+    "\t\tbackground: var(--color-primary-element) linear-gradient("
+   ]
+  ],
+  "tests": "testCalendarEventActionIconFollowsTheTheme"
+ },
+ {
+  "id": "H19",
+  "rule": "css: the icon file is the mask",
+  "file": "css/pathlocale.css",
+  "edits": [
+   [
+    "\t\tmask: var(--app-action-icon-url) center / contain no-repeat;\n",
+    ""
+   ]
+  ],
+  "tests": "testCalendarEventActionIconFollowsTheTheme"
+ },
+ {
+  "id": "H20",
+  "rule": "css: the icon file is the mask (prefixed)",
+  "file": "css/pathlocale.css",
+  "edits": [
+   [
+    "\t\t-webkit-mask: var(--app-action-icon-url) center / contain no-repeat;\n",
+    ""
+   ]
+  ],
+  "tests": "testCalendarEventActionIconFollowsTheTheme"
+ },
+ {
+  "id": "H21",
+  "rule": "css: the blue icon only where masks work",
+  "file": "css/pathlocale.css",
+  "edits": [
+   [
+    "@supports (mask-image: none) or (-webkit-mask-image: none) {\n",
+    "@supports (display: block) {\n"
+   ]
+  ],
+  "tests": "testCalendarEventActionIconFollowsTheTheme"
+ },
+ {
+  "id": "H22",
+  "rule": "css: forced colours use the system text colour",
+  "file": "css/pathlocale.css",
+  "edits": [
+   [
+    "\t\t\tbackground-color: CanvasText;\n",
+    ""
+   ]
+  ],
+  "tests": "testCalendarEventActionIconFollowsTheTheme"
+ },
+ {
+  "id": "H23",
+  "rule": "css: the gradient is the one of core grid icons",
+  "file": "css/pathlocale.css",
+  "edits": [
+   [
+    "28% var(--color-primary-element-light)) 0%, var(--color-primary-element) 100%);\n\t\t-webkit-mask",
+    "28% var(--color-primary-element-light)) 0%, red 100%);\n\t\t-webkit-mask"
+   ]
+  ],
+  "tests": "testCalendarEventActionIconFollowsTheTheme"
  }
 ]
